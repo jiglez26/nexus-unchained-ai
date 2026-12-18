@@ -1,0 +1,12 @@
+{
+  "name": "nexus-unchained-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NEXUS UNCHAINED AI - Cyber Gold AI studio",
+  "scripts": {
+    "dev": "vercel dev"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}\n
