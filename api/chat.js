@@ -1,17 +1,25 @@
-const BASE = (process.env.MODEL_BASE_URL || "https://ai-gateway.vercel.sh/v1").replace(/\/$/, "");
-async function askGateway(messages, model) {
-  const key = process.env.MODEL_API_KEY || process.env.AI_GATEWAY_API_KEY;
-  if (!key) throw Object.assign(new Error("Falta la credencial de Vercel AI Gateway."), { status: 503 });
-  const response = await fetch(BASE + "/chat/completions", {
+const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+async function askGemini(system, messages) {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw Object.assign(new Error("Falta GEMINI_API_KEY. Agrega tu clave de Google AI Studio en Vercel."), { status: 503 });
+  const contents = messages.map(m => ({
+    role: m.role === "assistant" || m.role === "model" ? "model" : "user",
+    parts: [{ text: String(m.content || "").slice(0, 12000) }]
+  }));
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(MODEL) + ":generateContent?key=" + encodeURIComponent(key), {
     method: "POST",
-    headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, messages, temperature: 0.65, max_tokens: 8192 })
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents,
+      generationConfig: { temperature: 0.65, maxOutputTokens: 8192 }
+    })
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error?.message || "El proveedor de IA rechazó la solicitud."), { status: response.status });
-  const answer = data.choices?.[0]?.message?.content;
-  if (!answer) throw Object.assign(new Error("La IA no devolvió una respuesta."), { status: 502 });
-  return typeof answer === "string" ? answer : answer.map(x => x.text || "").join("");
+  if (!response.ok) throw Object.assign(new Error(data.error?.message || "Google Gemini rechazó la solicitud."), { status: response.status });
+  const answer = data.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("");
+  if (!answer) throw Object.assign(new Error("Gemini no devolvió una respuesta."), { status: 502 });
+  return answer;
 }
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Método no permitido." });
@@ -29,7 +37,7 @@ module.exports = async function handler(req, res) {
       role: m.role === "assistant" || m.role === "model" ? "assistant" : "user",
       content: String(m.content || "").slice(0, 12000)
     }));
-    const reply = await askGateway([{ role: "system", content: system }, ...safeMessages], process.env.MODEL_NAME || "openai/gpt-4o-mini");
+    const reply = await askGemini(system, safeMessages);
     return res.status(200).json({ reply });
   } catch (error) {
     return res.status(error.status || 500).json({ error: error.message || "No se pudo procesar el mensaje." });
