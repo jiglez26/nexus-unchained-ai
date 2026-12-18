@@ -4,7 +4,8 @@ module.exports = async function handler(req, res) {
   return res.status(200).json({
     ok: true,
     configured: Boolean(geminiKey),
-    provider: geminiKey ? "Google Gemini" : "not_configured",
-    model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"
+    provider: geminiKey ? "Google Gemini Interactions" : "not_configured",
+    model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+    capabilities: ["agent_loop", "google_search", "code_execution", "url_context"]
   });
 };
