@@ -1,26 +1,29 @@
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-async function askGemini(system, messages) {
+const TOOLS = [{ type: "google_search" }, { type: "code_execution" }, { type: "url_context" }];
+
+async function askGemini(system, messages, useTools = true) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw Object.assign(new Error("Falta GEMINI_API_KEY. Agrega tu clave de Google AI Studio en Vercel."), { status: 503 });
-  const contents = messages.map(m => ({
-    role: m.role === "assistant" || m.role === "model" ? "model" : "user",
-    parts: [{ text: String(m.content || "").slice(0, 12000) }]
-  }));
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(MODEL) + ":generateContent?key=" + encodeURIComponent(key), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents,
-      generationConfig: { temperature: 0.65, maxOutputTokens: 8192 }
-    })
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error?.message || "Google Gemini rechazó la solicitud."), { status: response.status });
-  const answer = data.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("");
-  if (!answer) throw Object.assign(new Error("Gemini no devolvió una respuesta."), { status: 502 });
-  return answer;
+  try {
+    const { GoogleGenAI } = await import("@google/genai");
+    const ai = new GoogleGenAI({ apiKey: key, enterprise: true });
+    const transcript = messages.map(m => (m.role === "assistant" ? "NEXUS" : "USUARIO") + ": " + String(m.content || "").slice(0, 12000)).join("\n\n");
+    const interaction = await ai.interactions.create({
+      model: MODEL,
+      input: system + "\n\n" + transcript,
+      ...(useTools ? { tools: TOOLS } : {})
+    });
+    const answer = interaction.output_text || interaction.outputText ||
+      (interaction.steps || []).filter(s => s.type === "model_output")
+        .flatMap(s => s.content || []).filter(c => c.type === "text").map(c => c.text).join("\n");
+    if (!answer) throw Object.assign(new Error("Gemini no devolvió texto. Estado: " + (interaction.status || "desconocido")), { status: 502 });
+    return { answer, steps: (interaction.steps || []).map(s => s.type).filter(Boolean) };
+  } catch (error) {
+    const message = error?.message || "No se pudo conectar con Gemini Interactions API.";
+    throw Object.assign(new Error(message), { status: error.status || error.statusCode || 502 });
+  }
 }
+
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Método no permitido." });
   const body = req.body || {};
@@ -28,17 +31,13 @@ module.exports = async function handler(req, res) {
   if (!messages.length) return res.status(400).json({ error: "Escribe un mensaje primero." });
   const mode = String(body.mode || "chat");
   const system = mode === "builder"
-    ? "Eres NEXUS UNCHAINED AI, arquitecto web experto. Responde en español. Genera soluciones web completas, accesibles, adaptables a móviles y listas para implementar. Incluye código cuando sea útil."
+    ? "Eres NEXUS UNCHAINED AI, arquitecto web experto. Responde en español. Diseña soluciones web completas, accesibles, adaptables a móviles y listas para implementar. Puedes investigar documentación y validar cálculos."
     : mode === "coding"
-    ? "Eres NEXUS UNCHAINED AI, ingeniero de software senior. Responde en español. Produce código seguro, completo y ejecutable; explica archivos, instalación y pruebas."
-    : "Eres NEXUS UNCHAINED AI. Responde en español, con claridad y precisión. No afirmes haber realizado acciones externas que no ejecutaste.";
+    ? "Eres NEXUS UNCHAINED AI, ingeniero de software senior. Responde en español. Produce código seguro, completo y ejecutable; explica archivos, instalación y pruebas. Usa ejecución de código cuando ayude a verificar resultados."
+    : "Eres NEXUS UNCHAINED AI, un agente autónomo de propósito general. Responde en español. Analiza objetivos, investiga en la web cuando haga falta, ejecuta cálculos y código en el entorno aislado disponible, consulta URLs públicas y verifica resultados. Distingue claramente entre lo que hiciste y lo que solo recomiendas. Nunca afirmes haber modificado cuentas o servicios externos si no ejecutaste esa acción.";
   try {
-    const safeMessages = messages.slice(-20).map(m => ({
-      role: m.role === "assistant" || m.role === "model" ? "assistant" : "user",
-      content: String(m.content || "").slice(0, 12000)
-    }));
-    const reply = await askGemini(system, safeMessages);
-    return res.status(200).json({ reply });
+    const result = await askGemini(system, messages.slice(-20), true);
+    return res.status(200).json({ reply: result.answer, toolsUsed: result.steps });
   } catch (error) {
     return res.status(error.status || 500).json({ error: error.message || "No se pudo procesar el mensaje." });
   }
