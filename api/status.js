@@ -5,6 +5,6 @@ module.exports = async function handler(req, res) {
     ok: true,
     configured: Boolean(geminiKey),
     provider: geminiKey ? "Google Gemini" : "not_configured",
-    model: process.env.GEMINI_MODEL || "gemini-2.5-flash"
+    model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"
   });
 };
